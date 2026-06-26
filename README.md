@@ -7,9 +7,9 @@ Full‑stack прототип дашборда: чтение предзапол�
 ## Стек
 
 - **Next.js 16** (App Router, TypeScript, React 19) — UI + REST (Route Handlers)
-- **Prisma 7** (driver‑adapter / queryCompiler) + **PostgreSQL**
-  - локально: встроенный сервер **Prisma Postgres** (`npx prisma dev`) через `@prisma/adapter-pg`
-  - прод: **Neon** через `@prisma/adapter-neon` (адаптер выбирается по хосту в [`lib/prisma.ts`](lib/prisma.ts))
+- **Prisma 7** (driver‑adapter / queryCompiler) + **PostgreSQL** через **`@prisma/adapter-pg`**
+  для любого `postgres://` / `postgresql://` URL (локальный `prisma dev`, Neon **pooled**, Supabase).
+  `prisma+postgres://` не поддерживается — нужен стандартный URL (см. [`lib/prisma.ts`](lib/prisma.ts)).
 - **Tailwind v4** + **shadcn/ui** (Radix) — компоненты UI
 - **TanStack Table v8** — таблица оплат (сортировка)
 - **TanStack Query v5** — фетч + оптимистичные мутации с откатом
@@ -86,22 +86,28 @@ NEEDS_ATTENTION  → «Требует внимания»  (красный)
 Общие фильтры (query): `projectId, clientId, serviceType, actStatus, dateFrom, dateTo, q`.
 `actStatus` фильтруется в памяти после вычисления (объём сид‑данных мал).
 
-## Деплой (Vercel + Neon)
+## Деплой (Vercel)
+
+> ⚠️ Прод‑БД **обязательно облачная**. Локальный `npx prisma dev` живёт только на вашей машине —
+> серверы Vercel до `localhost` не достучатся. И Vercel при сборке **не создаёт таблицы и не сидит**
+> (только `prisma generate`) — схему и данные нужно залить вручную **один раз**.
 
 1. `git init`, коммит, репозиторий на GitHub, push.
-2. **БД.** Вариант A — **Neon** (по ТЗ): создать проект, взять pooled и direct строки.
-   Вариант B (проще, родной для Prisma 7) — **Prisma Postgres cloud** (`npx prisma postgres`):
-   тот же протокол, без переключения адаптера.
-3. На Vercel импортировать репозиторий, задать env:
-   - `DATABASE_URL` (pooled), `DIRECT_URL` (direct).
-   - Для Neon приложение само включит `@prisma/adapter-neon` (по хосту `*.neon.tech`).
-4. Сборка уже запускает `prisma generate` (`postinstall` + `build`).
-5. Применить схему и сид против прод‑БД:
+2. **Создать облачную Postgres** — рекомендуется **Neon** (free). Взять **pooled** URL
+   (`...-pooler...neon.tech`) и **direct** URL. Подойдёт и Supabase / любой `postgres://`.
+3. На Vercel импортировать репозиторий, в **Settings → Environment Variables** (Production):
+   `DATABASE_URL` = **pooled**, `DIRECT_URL` = **direct**. Передеплоить (сборка сама запускает
+   `prisma generate` через `postinstall` + `build`).
+4. **Залить схему и сид в облачную БД один раз — с локальной машины.** Временно пропишите в `.env`
+   Neon **direct** URL и выполните:
    ```bash
-   DATABASE_URL=... npx prisma db push
-   DATABASE_URL=... npx prisma db seed
+   npx prisma db push     # создаёт таблицы
+   npx prisma db seed     # заливает 30 демо‑оплат
    ```
-6. Открыть деплой, проверить.
+   Затем верните `.env` к локальным значениям. (Сид подключается к Neon по TCP через `adapter-pg`.)
+   PowerShell‑альтернатива без правки `.env`:
+   `$env:DATABASE_URL="postgresql://...direct...neon.tech/...?sslmode=require"; npx prisma db push; npx prisma db seed`
+5. Открыть `https://<деплой>/api/summary` — должно быть `paymentsCount: 30` и ненулевые суммы.
 
 ## Заметки
 

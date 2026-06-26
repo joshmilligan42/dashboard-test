@@ -2,30 +2,42 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 
 /**
- * Prisma 7 is driver-adapter based (no built-in Rust engine), so the runtime
- * client must be given an adapter. We pick the adapter by target:
- *  - Local dev  -> @prisma/adapter-pg against the local Prisma Postgres server.
- *  - Production -> @prisma/adapter-neon when DATABASE_URL points at Neon
- *    (or DB_TARGET=neon is set). Swapped purely by connection-string host so the
- *    same code deploys unchanged.
+ * Prisma 7 is driver-adapter based. We use @prisma/adapter-pg (node-postgres)
+ * for any standard `postgres://` / `postgresql://` URL — the same code path
+ * works for the local Prisma Postgres dev server, Neon (use the POOLED
+ * connection string), Supabase, or any plain Postgres.
+ *
+ * A `prisma+postgres://` URL (Prisma Postgres / Accelerate protocol) is NOT
+ * supported by adapter-pg and fails fast with a clear message.
+ *
+ * IMPORTANT (deployment): on Vercel, DATABASE_URL must point at a CLOUD
+ * database. The local `npx prisma dev` server only exists on your machine and
+ * is unreachable from Vercel's servers.
  */
 const connectionString = process.env.DATABASE_URL ?? "";
-const useNeon =
-  /neon\.tech/i.test(connectionString) || process.env.DB_TARGET === "neon";
 
 function createPrismaClient(): PrismaClient {
-  if (useNeon) {
-    // Loaded lazily: only production (Neon) needs the serverless adapter.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { PrismaNeon } = require("@prisma/adapter-neon");
-    return new PrismaClient({ adapter: new PrismaNeon({ connectionString }) });
+  if (!connectionString) {
+    throw new Error(
+      "DATABASE_URL is not set. Locally: run `npx prisma dev` and copy its TCP " +
+        "url into .env. On Vercel: set DATABASE_URL to a cloud Postgres (e.g. a " +
+        "Neon pooled connection string)."
+    );
   }
-  // Modest pool: the local Prisma Postgres dev server has a low connection
-  // limit; cap the pool and fail fast instead of hanging if it is saturated.
+  if (connectionString.startsWith("prisma+postgres://")) {
+    throw new Error(
+      "DATABASE_URL uses the prisma+postgres:// scheme, which this app's " +
+        "node-postgres adapter cannot use. Provide a standard postgres:// / " +
+        "postgresql:// connection string (e.g. a Neon pooled URL)."
+    );
+  }
+
+  // Small pool — friendly to serverless (Vercel) and to the local dev server;
+  // fail fast instead of hanging if the database is unreachable.
   return new PrismaClient({
     adapter: new PrismaPg({
       connectionString,
-      max: 5,
+      max: 3,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
     }),
