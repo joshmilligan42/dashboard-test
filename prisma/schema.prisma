@@ -1,0 +1,102 @@
+// Prisma 7 schema. Connection URL is configured in prisma.config.ts (datasource.url
+// = process.env.DATABASE_URL). Generated client output is at /generated/prisma
+// (outside app/ so the Next.js App Router does not scan it as routes).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum LegalForm {
+  OOO
+  IP
+  AO
+}
+
+enum ServiceType {
+  DEVELOPMENT
+  SEO
+  ADS
+  SUPPORT
+  DESIGN
+  CONTENT
+  OTHER
+}
+
+enum PaymentSource {
+  BANK_STATEMENT
+  CRM
+  ACCOUNTING
+  MANUAL
+}
+
+model Client {
+  id        String    @id @default(cuid())
+  name      String
+  legalName String
+  inn       String
+  kpp       String?
+  legalForm LegalForm
+  projects  Project[]
+  payments  Payment[]
+  createdAt DateTime  @default(now())
+}
+
+model Project {
+  id        String    @id @default(cuid())
+  name      String
+  ourEntity String?
+  client    Client    @relation(fields: [clientId], references: [id])
+  clientId  String
+  stages    Stage[]
+  payments  Payment[]
+  createdAt DateTime  @default(now())
+}
+
+model Stage {
+  id            String      @id @default(cuid())
+  name          String
+  serviceType   ServiceType
+  plannedAmount Decimal?    @db.Decimal(12, 2)
+  sortOrder     Int?
+  project       Project     @relation(fields: [projectId], references: [id])
+  projectId     String
+  payments      Payment[]
+  createdAt     DateTime    @default(now())
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  paidAt         DateTime
+  amount         Decimal       @db.Decimal(12, 2)
+  purpose        String
+  serviceType    ServiceType
+  source         PaymentSource @default(MANUAL)
+  statementDate  DateTime?
+  managerComment String?
+  client         Client        @relation(fields: [clientId], references: [id])
+  clientId       String
+  project        Project?      @relation(fields: [projectId], references: [id])
+  projectId      String?
+  stage          Stage?        @relation(fields: [stageId], references: [id])
+  stageId        String?
+  act            Act?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+}
+
+model Act {
+  id        String    @id @default(cuid())
+  actNumber String?
+  isSent    Boolean   @default(false)
+  sentAt    DateTime?
+  isSigned  Boolean   @default(false)
+  signedAt  DateTime?
+  payment   Payment   @relation(fields: [paymentId], references: [id])
+  paymentId String    @unique
+  updatedAt DateTime  @updatedAt
+}

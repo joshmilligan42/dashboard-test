@@ -1,36 +1,114 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Дашборд «Проекты / Юрлица → Оплаты → Этапы → Статусы актов»
 
-## Getting Started
+Full‑stack прототип дашборда: чтение предзаполненных сид‑данных, единственная операция
+записи — отметки по акту (отправлен / подписан). Статус акта **вычисляется на чтении**
+(не хранится), UI на русском, валюта ₽, формат `ru-RU`.
 
-First, run the development server:
+## Стек
+
+- **Next.js 16** (App Router, TypeScript, React 19) — UI + REST (Route Handlers)
+- **Prisma 7** (driver‑adapter / queryCompiler) + **PostgreSQL**
+  - локально: встроенный сервер **Prisma Postgres** (`npx prisma dev`) через `@prisma/adapter-pg`
+  - прод: **Neon** через `@prisma/adapter-neon` (адаптер выбирается по хосту в [`lib/prisma.ts`](lib/prisma.ts))
+- **Tailwind v4** + **shadcn/ui** (Radix) — компоненты UI
+- **TanStack Table v8** — таблица оплат (сортировка)
+- **TanStack Query v5** — фетч + оптимистичные мутации с откатом
+- **Zod 4** — валидация query/body
+- **Vitest** — юнит‑тесты доменной логики
+
+## Требования
+
+- Node.js 20+ (проверено на 24), npm
+- Зависимости устанавливаются с `legacy-peer-deps=true` (см. [`.npmrc`](.npmrc)) — нужно для shadcn под React 19.
+
+## Быстрый старт (локально)
+
+> ⚠️ **Важно:** локальная БД — это отдельный процесс `npx prisma dev`. Его нужно запустить
+> **до** `prisma db push` / `db seed` / `npm run dev`. Если приложение отвечает `500` с
+> `EACCES` — почти всегда сервер БД не запущен (`npx prisma dev ls` покажет `not_running`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# 1. зависимости
+npm install
+
+# 2. поднять локальный Postgres (держите этот терминал открытым, либо `npx prisma dev` без -d)
+npx prisma dev
+
+# 3. в другом терминале: применить схему и наполнить данными
+npm run db:push      # prisma db push (без shadow DB — см. «Заметки»)
+npm run db:seed      # детерминированный сид, покрывает все 4 статуса
+
+# 4. запустить приложение
+npm run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Если порт локального сервера БД изменился, посмотрите актуальный TCP‑URL в
+`npx prisma dev ls` и обновите `DATABASE_URL`/`DIRECT_URL` в `.env` (см. [`.env.example`](.env.example)).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Скрипты
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Скрипт | Действие |
+|---|---|
+| `npm run dev` | Next.js dev (Turbopack) |
+| `npm run build` | `prisma generate && next build` |
+| `npm run test` | Vitest (доменная логика статусов) |
+| `npm run db:push` | Синхронизировать схему с БД |
+| `npm run db:seed` | Перезалить сид‑данные |
+| `npm run db:studio` | Prisma Studio |
+| `npm run db:reset` | `db push --force-reset` + сид |
 
-## Learn More
+## Логика статуса акта
 
-To learn more about Next.js, take a look at the following resources:
+`ATTENTION_DAYS = 10` (см. [`lib/acts.ts`](lib/acts.ts)). Приоритет — у `NEEDS_ATTENTION`:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+needsAttention = (!isSent && прошло > 10 дней с оплаты) || projectId == null || stageId == null
+NEEDS_ATTENTION  → «Требует внимания»  (красный)
+иначе CLOSED      → «Закрыт»            (зелёный)   если подписан
+иначе AWAITING    → «Ожидает подписи»   (янтарный)  если отправлен
+иначе NOT_SENT    → «Не отправлен»      (серый)
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Сид вычисляет даты **относительно текущего дня**, поэтому корзины статусов остаются
+валидными при любом запуске (см. [`prisma/seed.ts`](prisma/seed.ts)).
 
-## Deploy on Vercel
+## REST API
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Метод | Endpoint | Назначение |
+|---|---|---|
+| GET | `/api/summary` | KPI‑сводка (с фильтрами) |
+| GET | `/api/payments` | Оплаты + вычисленный статус акта |
+| GET | `/api/projects` | Проекты с агрегатами + статус документооборота |
+| GET | `/api/projects/[id]` | Проект: этапы + оплаты |
+| GET | `/api/options` | Списки для фильтров (юрлица, проекты) |
+| PATCH | `/api/acts/[id]` | Отметки `{ isSent?, isSigned? }` — **единственная запись** |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Общие фильтры (query): `projectId, clientId, serviceType, actStatus, dateFrom, dateTo, q`.
+`actStatus` фильтруется в памяти после вычисления (объём сид‑данных мал).
+
+## Деплой (Vercel + Neon)
+
+1. `git init`, коммит, репозиторий на GitHub, push.
+2. **БД.** Вариант A — **Neon** (по ТЗ): создать проект, взять pooled и direct строки.
+   Вариант B (проще, родной для Prisma 7) — **Prisma Postgres cloud** (`npx prisma postgres`):
+   тот же протокол, без переключения адаптера.
+3. На Vercel импортировать репозиторий, задать env:
+   - `DATABASE_URL` (pooled), `DIRECT_URL` (direct).
+   - Для Neon приложение само включит `@prisma/adapter-neon` (по хосту `*.neon.tech`).
+4. Сборка уже запускает `prisma generate` (`postinstall` + `build`).
+5. Применить схему и сид против прод‑БД:
+   ```bash
+   DATABASE_URL=... npx prisma db push
+   DATABASE_URL=... npx prisma db seed
+   ```
+6. Открыть деплой, проверить.
+
+## Заметки
+
+- **Миграции локально.** Встроенный сервер `prisma dev` не поддерживает shadow‑DB, поэтому
+  `prisma migrate dev` падает с `P1017`. Используем `prisma db push` (для прототипа это
+  достаточно; на Neon можно перейти на полноценные миграции).
+- **Сериализация.** `Decimal` отдаётся строкой (точность денег), `Date` — ISO; клиент
+  парсит число только для форматирования/сортировки (см. [`lib/serialize.ts`](lib/serialize.ts)).
+- **Отложено** (структура заложена): импорт PDF‑выписок (`Payment.source`,
+  `statementDate`), интеграции CRM/бухгалтерии, авторизация, ручное добавление, экспорт.
